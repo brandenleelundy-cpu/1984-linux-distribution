@@ -29,6 +29,8 @@ You can change any of these. The Firefox settings are in
 - Firefox: malicious site lists, certificate checks, browser and add-on data, and
   a small check for public Wi-Fi login pages.
 - uBlock Origin, to update its blocking lists.
+- Enlightenment's screenshot tool, only if you press Share: it uploads the picture
+  to the public site enlightenment.org. Use Save to keep it private.
 - Whatever you open or install yourself.
 
 These servers see your internet address, as any server does.

@@ -56,6 +56,19 @@ if [ -f "$DESC" ]; then
     # Same password rule as the installed system
     sed -i -E 's/^([[:space:]]*minLength:)[^#]*/\1 10  /; s/^([[:space:]]*- minlen=).*/\110/' "$M/users.conf"
     grep -q '^ *minLength: 10 ' "$M/users.conf"
+
+    # Make the backup boot file work with Secure Boot
+    cat > "$M/shellprocess.conf" <<'EOF'
+---
+dontChroot: false
+timeout: 120
+script:
+    # The leading "-" means: carry on with the install if this step fails
+    - "-/usr/share/@ID@/installer/signed-fallback"
+EOF
+    sed -i 's/^  - bootloader$/&\n  - shellprocess/' /etc/calamares/settings.conf
+    grep -q '^  - shellprocess$' /etc/calamares/settings.conf
+    [ -d /usr/lib/x86_64-linux-gnu/calamares/modules/shellprocess ]
 else
     echo "WARNING: $DESC not found, installer keeps Debian's name" >&2
 fi

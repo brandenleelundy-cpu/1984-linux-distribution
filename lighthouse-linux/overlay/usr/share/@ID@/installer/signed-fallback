@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run by the installer inside the new system, after the boot loader is installed.
+#
+# Some computers forget their boot entries, or only look for EFI/boot/bootx64.efi.
+# The installer puts plain GRUB there, which Secure Boot refuses. Put Debian's
+# signed starter (shim) there instead, with the helper that restores the entry.
+set -e
+ESP=/boot/efi/EFI
+[ -d "$ESP" ] || exit 0         # not a UEFI computer
+FROM=$(find "$ESP" -maxdepth 1 -iname debian | head -n1)
+[ -f "$FROM/shimx64.efi" ] && [ -f "$FROM/grubx64.efi" ] || exit 0
+TO=$(find "$ESP" -maxdepth 1 -iname boot | head -n1)
+TO=${TO:-$ESP/boot}
+mkdir -p "$TO"
+cp "$FROM/shimx64.efi" "$TO/bootx64.efi"
+for f in grubx64.efi mmx64.efi fbx64.efi; do
+    [ ! -f "$FROM/$f" ] || cp "$FROM/$f" "$TO/$f"
+done
