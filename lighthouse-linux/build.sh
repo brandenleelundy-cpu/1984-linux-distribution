@@ -54,12 +54,24 @@ cd build
 if [[ -d config ]]; then lb clean; fi     # keeps downloaded packages in cache/
 rm -rf config auto
 
+# Optional: MIRROR=http://localhost:3142 ./build.sh downloads through a local cache.
+# The finished system still uses Debian's own servers.
+MIRRORS=()
+if [[ -n ${MIRROR:-} ]]; then
+    MIRRORS=(--mirror-bootstrap "$MIRROR/debian/" --mirror-chroot "$MIRROR/debian/"
+        --mirror-chroot-security "$MIRROR/debian-security/"
+        --mirror-debian-installer "$MIRROR/debian/"
+        --mirror-binary "http://deb.debian.org/debian/"
+        --mirror-binary-security "http://security.debian.org/debian-security/")
+fi
+
 VOLUME="$NAME $VERSION"
-lb config \
+lb config "${MIRRORS[@]}" \
     --distribution "$SUITE" \
     --architecture "$ARCH" \
     --archive-areas "$AREAS" \
     --debian-installer live \
+    --firmware-chroot false \
     --bootappend-live "boot=live components quiet splash hostname=$ID" \
     --image-name "$ID-$VERSION" \
     --iso-volume "${VOLUME:0:32}" \

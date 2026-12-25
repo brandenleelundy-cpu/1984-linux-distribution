@@ -34,6 +34,8 @@ the virtual disk.
 | Installed software | `packages/*.list` |
 | Wallpaper | `branding/wallpaper.png` (`wallpaper.svg` is its source) |
 | Boot screen | `branding/splash.svg` |
+| Installer pictures | `overlay/usr/share/@ID@/installer/` |
+| Hardware support (firmware) | `packages/firmware.list` |
 | Enlightenment's default settings | `hooks/0600-enlightenment.hook.chroot` |
 | Launcher bar | `overlay/etc/skel/.e/e/applications/bar/default/.order` |
 | Programs started at login | `overlay/etc/skel/.e/e/applications/startup/.order` |
@@ -85,8 +87,6 @@ without testing. The wrong LUKS version gives systems that can't start.
 - Test a full install on real hardware, with Secure Boot on and off.
 - The installed boot menu still says "Debian". That is deliberate:
   `overlay/etc/default/grub.d/10-distributor.cfg` explains why.
-- The installer's pictures and slideshow are still Debian's. They live in
-  `/etc/calamares/branding/debian/`, and you can replace them through `overlay/`.
 - The name contains "Linux", a trademark. Before you offer this to the public,
   request the free sublicense: https://www.linuxfoundation.org/legal/the-linux-mark
 - Read Debian's trademark policy, and don't suggest yours is an official release.

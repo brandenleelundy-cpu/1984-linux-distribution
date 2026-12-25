@@ -1,0 +1,28 @@
+# Hardware support files, all from Debian itself. This list replaces live-build's
+# automatic one, which adds packages that download files from other websites.
+
+# Wi-Fi, Bluetooth and network
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-ath9k-htc
+firmware-brcm80211
+firmware-mediatek
+firmware-libertas
+firmware-ti-connectivity
+firmware-bnx2
+firmware-bnx2x
+bluez-firmware
+
+# Graphics
+firmware-amd-graphics
+firmware-intel-graphics
+firmware-nvidia-graphics
+
+# Sound and everything else
+firmware-sof-signed
+firmware-intel-sound
+firmware-cirrus
+firmware-intel-misc
+firmware-misc-nonfree
+firmware-linux-free

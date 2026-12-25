@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
   <defs><linearGradient id="b" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="@ACCENT@" stop-opacity=".3"/><stop offset="1" stop-color="@ACCENT@" stop-opacity="0"/></linearGradient></defs>
   <rect width="640" height="480" fill="#0b1a2b"/>
-  <polygon points="570,96 570,106 300,190 300,130" fill="url(#b)"/>
+  <polygon points="570,96 570,106 300,230 300,165" fill="url(#b)"/>
   <path d="M430 480 L470 432 L520 414 L640 404 V480Z" fill="#132c3a"/>
   <path d="M556 124 H584 L596 414 H544Z" fill="#1f3f4e"/>
   <path d="M554 172 H586 L588 214 H552Z M549 290 H591 L593 340 H547Z" fill="#132c3a"/>
@@ -10,7 +10,7 @@
   <rect x="558" y="86" width="24" height="32" fill="@ACCENT@"/>
   <path d="M554 87 Q570 64 586 87Z" fill="#2c5363"/>
   <circle cx="570" cy="101" r="42" fill="@ACCENT@" opacity=".14"/>
-  <rect x="48" y="40" width="8" height="58" fill="@ACCENT@"/>
-  <text x="72" y="77" font-family="DejaVu Sans, sans-serif" font-size="42" font-weight="bold" fill="#f4eee0">@NAME@</text>
-  <text x="73" y="98" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#a9c3c2">@TAGLINE@ &#183; version @VERSION@</text>
+  <rect x="48" y="66" width="8" height="58" fill="@ACCENT@"/>
+  <text x="72" y="103" font-family="DejaVu Sans, sans-serif" font-size="42" font-weight="bold" fill="#f4eee0">@NAME@</text>
+  <text x="73" y="124" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#a9c3c2">@TAGLINE@ &#183; version @VERSION@</text>
 </svg>

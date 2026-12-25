@@ -39,6 +39,23 @@ if [ -f "$DESC" ]; then
         -e 's|^([[:space:]]*(version\|shortVersion):).*|\1 "@VERSION@"|' \
         -e 's|^([[:space:]]*(versionedName\|shortVersionedName):).*|\1 "@NAME@ @VERSION@"|' \
         "$DESC"
+
+    # Our own pictures and words instead of Debian's logo
+    B=${DESC%/*}
+    cp /usr/share/@ID@/installer/*.png "$B/"
+    sed -i -E 's|^([[:space:]]*product(Logo\|Icon):).*|\1 "logo.png"|' "$DESC"
+    sed -i 's|Welcome to Debian GNU/Linux|Welcome to @NAME@|' "$B/show.qml"
+    if grep -q 'Welcome to Debian' "$B/show.qml"; then exit 1; fi
+
+    # Debian doesn't support this system, so don't send people to its help pages
+    M=/etc/calamares/modules
+    sed -i -E 's/^(show(Support|KnownIssues|ReleaseNotes)Url:).*/\1 false/' "$M/welcome.conf"
+    grep -q "^showSupportUrl: false" "$M/welcome.conf"
+    [ -z "@HOMEPAGE@" ] || sed -i -E 's|^([[:space:]]*productUrl:).*|\1 "@HOMEPAGE@"|' "$DESC"
+
+    # Same password rule as the installed system
+    sed -i -E 's/^([[:space:]]*minLength:)[^#]*/\1 10  /; s/^([[:space:]]*- minlen=).*/\110/' "$M/users.conf"
+    grep -q '^ *minLength: 10 ' "$M/users.conf"
 else
     echo "WARNING: $DESC not found, installer keeps Debian's name" >&2
 fi

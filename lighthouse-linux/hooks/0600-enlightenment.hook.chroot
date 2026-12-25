@@ -73,6 +73,7 @@ BAR=/etc/skel/.e/e/applications/bar/default/.order
 # shellcheck disable=SC2013
 for f in $(grep -lE '^Exec=.*(calamares|install-debian)' /usr/share/applications/*.desktop 2>/dev/null); do
     sed -i -E '/^(Name|GenericName|Comment)/s/Debian/@NAME@/g' "$f"
+    sed -i 's|^Icon=.*|Icon=/usr/share/@ID@/installer/logo.png|' "$f"
     grep -q '^NoDisplay=true' "$f" && continue
     name=$(basename "$f")
     grep -qxF "$name" "$BAR" || sed -i "1i $name" "$BAR"
