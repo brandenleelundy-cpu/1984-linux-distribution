@@ -1,0 +1,17 @@
+#!/bin/sh
+# Security settings that need a command. The rest are plain files in overlay/.
+set -e
+
+# Home folders are private to their owner
+sed -i -E 's/^#?[[:space:]]*HOME_MODE[[:space:]].*/HOME_MODE\t0700/' /etc/login.defs
+grep -q '^HOME_MODE' /etc/login.defs || printf 'HOME_MODE\t0700\n' >> /etc/login.defs
+if [ -f /etc/adduser.conf ]; then
+    sed -i '/^#*DIR_MODE=/d' /etc/adduser.conf
+    echo 'DIR_MODE=0700' >> /etc/adduser.conf
+fi
+
+systemctl enable apparmor.service
+systemctl enable apt-daily.timer apt-daily-upgrade.timer
+
+# The password rules only count if they are switched on
+grep -q pam_pwquality /etc/pam.d/common-password

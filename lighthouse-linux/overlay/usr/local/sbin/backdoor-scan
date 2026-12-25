@@ -1,0 +1,628 @@
+#!/usr/bin/python3 -I
+"""Looks for signs of rootkits and backdoors.
+
+  sudo backdoor-scan               scan now and show the results
+  sudo backdoor-scan --quick       skip the slow file checks
+  sudo backdoor-scan --review      go through the last results one by one
+  sudo backdoor-scan --root DIR    scan another system's disk mounted at DIR,
+                                   best done from the live USB stick
+
+It only reports. It never deletes or changes your files.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+
+STATE = "/var/lib/backdoor-scan"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
+
+# Places that make programs start by themselves or change how people log in.
+WATCH = """
+etc/crontab etc/cron.d etc/cron.hourly etc/cron.daily etc/cron.weekly
+etc/cron.monthly var/spool/cron etc/init.d etc/rc.local
+etc/systemd/system etc/systemd/user etc/systemd/system-generators
+usr/lib/systemd/system usr/lib/systemd/user usr/lib/systemd/system-generators
+usr/local/lib/systemd etc/modules etc/modules-load.d etc/modprobe.d
+etc/profile etc/profile.d etc/bash.bashrc etc/environment
+etc/X11/Xsession.d etc/xdg/autostart etc/udev/rules.d usr/lib/udev/rules.d
+etc/pam.d etc/sudoers etc/sudoers.d etc/ld.so.conf etc/ld.so.conf.d
+etc/ssh etc/apt/apt.conf.d etc/apt/sources.list etc/apt/sources.list.d
+etc/apt/trusted.gpg.d etc/NetworkManager/dispatcher.d etc/update-motd.d
+usr/local/bin usr/local/sbin
+""".split()
+WATCH_HOME = """
+.ssh/authorized_keys .ssh/authorized_keys2 .ssh/rc .config/autostart
+.config/systemd/user .local/share/systemd/user
+.bashrc .bash_profile .bash_login .profile .zshrc .zshenv .xsessionrc .xprofile
+.xsession .pam_environment .e/e/applications/startup
+""".split()
+# Findings from the slow checks, which the quick check keeps as they were
+SLOW = ("changed", "missing", "rights", "chkrootkit", "rkhunter")
+# What an alert may say to any user. Details are for administrators only.
+KINDS = {"changed": "altered program", "missing": "missing program file",
+         "rights": "program with extra rights", "chkrootkit": "possible rootkit",
+         "rkhunter": "possible rootkit", "start": "new or changed automatic start or login key",
+         "preload": "code loaded into every program", "uid0": "hidden administrator account",
+         "nopass": "account without a password", "login": "new account",
+         "admin": "account with new powers", "hidden-module": "hidden kernel module",
+         "module": "unknown kernel module", "runs": "program running from a hiding place",
+         "listen": "program open to the network", "protect": "protection problem",
+         "attack": "repeated wrong passwords", "audit": "weak security setting"}
+ADMIN_GROUPS = ("sudo", "adm", "docker", "lxd", "disk", "shadow")
+
+
+class Scan:
+    def __init__(self, root):
+        self.root = os.path.realpath(root)
+        self.live = self.root == "/"
+        self.findings = {}   # key -> (level, text): wrong whatever happened before
+        self.state = {}      # key -> (value, level, text): worth a look if it changes
+        self.problems = []   # checks that could not run
+        self.files = set()
+        self.conf = {}
+
+    def path(self, rel):
+        return os.path.join(self.root, rel.lstrip("/"))
+
+    def bad(self, key, text, level="warning", value="seen"):
+        """value ties an approval to what was approved: if it changes, report again."""
+        self.findings.setdefault(key, (level, text, value))
+
+    def watch(self, key, value, text, level="notice"):
+        self.state[key] = (value, level, text)
+
+    def text(self, rel):
+        try:
+            with open(self.path(rel), errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def run(self, name, cmd, timeout):
+        try:
+            return subprocess.run(cmd, env=ENV, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, errors="replace",
+                                  timeout=timeout, cwd="/")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.problems.append(f"{name} did not run: {type(e).__name__}")
+            return None
+
+    # --- What Debian installed -------------------------------------------------
+    def norm(self, p):
+        """Debian moved /bin, /sbin and /lib into /usr: use one spelling."""
+        return re.sub(r"^/(bin|sbin|lib|lib32|lib64|libx32)/", r"/usr/\1/", p)
+
+    def load_packages(self):
+        info = self.path("var/lib/dpkg/info")
+        try:
+            names = os.listdir(info)
+        except OSError:
+            names = []
+        for n in names:
+            if n.endswith(".list"):
+                with open(os.path.join(info, n), errors="replace") as f:
+                    self.files.update(self.norm(x.rstrip("\n")) for x in f)
+        lines = self.text("var/lib/dpkg/diversions").splitlines()
+        for i in range(0, len(lines) - 2, 3):
+            self.files.add(self.norm(lines[i + 1]))
+        for m in re.finditer(r"^ (/\S+) ([0-9a-f]{32})\b", self.text("var/lib/dpkg/status"), re.M):
+            self.conf[self.norm(m[1])] = m[2]
+        if len(self.files) < 1000:
+            self.problems.append("The list of installed packages is missing or damaged")
+
+    def check_packages(self):
+        cmd = ["debsums", "-c"] + ([] if self.live else ["-r", self.root])
+        r = self.run("debsums", cmd, 3600)
+        if not r:
+            return
+        for line in r.stdout.splitlines():
+            if line.startswith("/"):
+                full = line.strip()
+                if not self.live and not full.startswith(self.root):
+                    full = self.path(full)
+                p = self.inside(full)
+                self.bad("changed:" + p, f"{p} is not the file Debian installed",
+                         value=self.digest(full) or "unreadable")
+        for m in re.finditer(r"missing file (\S+)", r.stderr):
+            self.bad("missing:" + m[1], f"{m[1]} came with a Debian package but is gone", "notice")
+
+    # --- Files -------------------------------------------------------------------
+    def digest(self, full, algo="sha256"):
+        h = hashlib.new(algo)
+        try:
+            fd = os.open(full, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+        except OSError:
+            return None
+        return h.hexdigest()
+
+    def walk(self, rel):
+        full = self.path(rel)
+        if os.path.isfile(full) or os.path.islink(full):
+            yield full
+        elif os.path.isdir(full):
+            for d, dirs, names in os.walk(full):
+                dirs.sort()
+                for n in sorted(names):
+                    if not n.endswith((".dpkg-new", ".dpkg-tmp", ".dpkg-old", ".dpkg-dist")):
+                        yield os.path.join(d, n)
+
+    def inside(self, full):
+        return "/" + os.path.relpath(full, self.root) if not self.live else full
+
+    def check_startup(self):
+        for rel in WATCH:
+            for full in self.walk(rel):
+                p = self.norm(self.inside(full))
+                if os.path.islink(full):
+                    target = os.readlink(full)
+                    if target == "/dev/null":
+                        continue
+                    t = os.path.normpath(os.path.join(os.path.dirname(p), target))
+                    if self.norm(t) in self.files or p in self.files:
+                        continue
+                    self.watch("start:" + p, "-> " + target, f"{p} (a link to {target})")
+                    continue
+                if p in self.conf:
+                    if self.digest(full, "md5") == self.conf[p]:
+                        continue
+                elif p in self.files:
+                    continue        # check_packages looks at these
+                what = f"{p} (differs from Debian's version)" if p in self.conf else p
+                self.watch("start:" + p, self.digest(full), what)
+        for user, home in self.homes():
+            for rel in WATCH_HOME:
+                for full in self.walk(os.path.join(home.lstrip("/"), rel)):
+                    p = self.inside(full)
+                    # A new account starts with copies of these standard files
+                    copy = os.path.join(self.path("etc/skel"),
+                                        os.path.relpath(full, self.path(home)))
+                    if self.digest(full) and self.digest(full) == self.digest(copy):
+                        continue
+                    level = "warning" if "/.ssh/" in p else "notice"
+                    what = f"{p} (lets someone log in as {user})" if level == "warning" else p
+                    self.watch("start:" + p, self.digest(full) or "link", what, level)
+        preload = " ".join(self.text("etc/ld.so.preload").split())
+        if preload:
+            self.bad("preload", "/etc/ld.so.preload loads code into every program: "
+                     + preload, value=preload)
+
+    def check_special_files(self):
+        """Programs that run with administrator rights, whoever starts them."""
+        skip = {self.path(x) for x in ("proc", "sys", "dev", "run", "var/lib/docker",
+                                       "var/lib/containers", "snap")}
+        dev = {os.lstat(self.path(x)).st_dev for x in ("", "usr", "home", "tmp", "var", "opt")
+               if os.path.exists(self.path(x))}
+        for d, dirs, names in os.walk(self.root):
+            dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip]
+            for x in list(dirs):
+                try:
+                    if os.lstat(os.path.join(d, x)).st_dev not in dev:
+                        dirs.remove(x)
+                except OSError:
+                    dirs.remove(x)
+            for n in names:
+                full = os.path.join(d, n)
+                try:
+                    st = os.lstat(full)
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    special = st.st_mode & stat.S_ISUID or (
+                        st.st_mode & stat.S_ISGID and st.st_mode & stat.S_IXGRP)
+                    caps = False
+                    if not special and st.st_mode & 0o111:
+                        try:
+                            caps = bool(os.getxattr(full, "security.capability",
+                                                    follow_symlinks=False))
+                        except OSError:
+                            pass
+                except OSError:
+                    continue
+                if not (special or caps):
+                    continue
+                p = self.norm(self.inside(full))
+                if p not in self.files:
+                    self.bad("rights:" + p, f"{p} runs with extra rights and isn't from Debian",
+                             value=self.digest(full) or "unreadable")
+                else:
+                    self.watch("rights:" + p, oct(st.st_mode & 0o7777), f"{p} runs with extra rights")
+
+    # --- Accounts ------------------------------------------------------------------
+    def homes(self):
+        for line in self.text("etc/passwd").splitlines():
+            f = line.split(":")
+            if len(f) == 7 and f[2].isdigit() and (int(f[2]) == 0 or 1000 <= int(f[2]) < 60000):
+                yield f[0], f[5]
+
+    def check_accounts(self):
+        for line in self.text("etc/passwd").splitlines():
+            f = line.split(":")
+            if len(f) != 7:
+                continue
+            if f[2] == "0" and f[0] != "root":
+                self.bad("uid0:" + f[0], f"The account '{f[0]}' secretly has full administrator rights")
+            if not f[6].endswith(("nologin", "false", "sync")):
+                self.watch("login:" + f[0], f[2] + f[6], f"The account '{f[0]}' can log in", "warning")
+        for line in self.text("etc/shadow").splitlines():
+            f = line.split(":")
+            if len(f) > 1 and f[1] == "":
+                self.bad("nopass:" + f[0], f"The account '{f[0]}' has no password")
+        for line in self.text("etc/group").splitlines():
+            f = line.split(":")
+            if len(f) == 4 and f[0] in ADMIN_GROUPS:
+                for u in filter(None, f[3].split(",")):
+                    self.watch(f"admin:{f[0]}:{u}", "member",
+                               f"'{u}' is in the '{f[0]}' group, which gives extra power", "warning")
+
+    # --- What is running --------------------------------------------------------------
+    def hidden_modules(self):
+        shown = {x.split()[0] for x in self.text("proc/modules").splitlines()}
+        try:
+            real = {m for m in os.listdir("/sys/module")
+                    if os.path.exists(f"/sys/module/{m}/initstate")}
+        except OSError:
+            return set()
+        return real - shown
+
+    def check_kernel(self):
+        # Look twice: a module can load between the two readings
+        hidden = self.hidden_modules()
+        if hidden:
+            time.sleep(1)
+            hidden &= self.hidden_modules()
+        for m in sorted(hidden):
+            self.bad("hidden-module:" + m, f"The kernel module '{m}' is hiding itself")
+        for m in re.finditer(r"^(\S+) .*\(([A-Z]*)\)$", self.text("proc/modules"), re.M):
+            if "E" in m[2] or "O" in m[2]:
+                self.watch("module:" + m[1], m[2], f"The kernel module '{m[1]}' isn't from Debian's kernel")
+
+    def check_processes(self):
+        me = os.getpid()
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            if int(pid) == me:
+                continue
+            try:
+                exe = os.readlink(f"/proc/{pid}/exe")
+            except OSError:
+                continue
+            clean = exe.replace(" (deleted)", "")
+            if re.match(r"/(tmp|var/tmp|dev/shm)/", clean) or (
+                    clean.startswith("/dev/") and "zero" not in clean):
+                self.bad("runs:" + clean, f"A program is running from {clean}, a common hiding place")
+            elif clean.startswith("/memfd:"):
+                self.bad("runs:" + clean, f"A program is running from memory only ({clean[1:]})", "notice")
+
+    def check_listening(self):
+        r = self.run("ss", ["ss", "-H", "-ltnp"], 30)
+        for line in (r.stdout.splitlines() if r else []):
+            f = line.split()
+            if len(f) < 4:
+                continue
+            addr, _, port = f[3].rpartition(":")
+            if re.match(r"(127\.|\[::1\]|\[::ffff:127\.)", addr):
+                continue
+            who = re.search(r'\(\("([^"]+)"', line)
+            who = who[1] if who else "an unknown program"
+            # High ports are picked at random, so don't report each one as new
+            port = port if int(port) < 32768 else "32768 or higher"
+            self.watch(f"listen:{who}:{port}", "open",
+                       f"{who} accepts connections from the network on port {port}")
+
+    def check_protections(self, last_full):
+        """Is anything switched off, and is anyone guessing passwords?"""
+        r = self.run("iptables", ["iptables", "-w", "5", "-n", "-L", "ufw-user-input"], 30)
+        if r and r.returncode != 0:
+            self.bad("protect:firewall", "The firewall is off. Turn it on with: sudo ufw enable")
+        if self.text("sys/module/apparmor/parameters/enabled").strip() != "Y":
+            self.bad("protect:apparmor", "AppArmor is off")
+        r = self.run("apt-config", ["apt-config", "dump", "APT::Periodic::Unattended-Upgrade"], 30)
+        if r and '"1"' not in r.stdout:
+            self.bad("protect:updates", "Automatic security updates are off")
+        try:
+            age = time.time() - os.stat("/var/lib/apt/periodic/unattended-upgrades-stamp").st_mtime
+            if age > 14 * 86400:
+                self.bad("protect:updates-old", "Security updates haven't run for two weeks",
+                         value=str(int(age // (14 * 86400))))
+        except OSError:
+            pass
+        if os.path.isdir("/run/systemd/system"):
+            r = self.run("systemctl", ["systemctl", "is-active", "auditd"], 30)
+            if r and r.returncode != 0:
+                self.bad("protect:audit", "The audit log is off. Turn it on with: "
+                         "sudo systemctl start auditd")
+            r = self.run("auditctl", ["auditctl", "-l"], 30)
+            if r and r.returncode == 0 and "No rules" in r.stdout:
+                self.bad("protect:audit-rules", "The audit log has no rules, so it records "
+                         "very little. Try: sudo augenrules --load")
+        for test, what in load("/var/lib/security-audit/last.json", {}).get("warnings", {}).items():
+            self.bad("audit:" + test, f"Security check-up: {what} [{test}]", "notice", value=what)
+        if last_full and time.time() - last_full > 3 * 86400:
+            self.bad("protect:scan", "The full scan hasn't run for three days")
+        if os.path.isdir("/run/systemd/system"):
+            r = self.run("journalctl", ["journalctl", "-q", "-o", "cat", "--since", "-1h",
+                                        "SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"], 60)
+            tries = 0
+            for line in (r.stdout.splitlines() if r else []):
+                more = re.search(r"(\d+) more authentication failure", line)
+                tries += int(more[1]) if more else "authentication failure;" in line
+            if tries >= 5:
+                self.bad("attack:passwords", f"{tries} wrong passwords were entered in the last hour",
+                         value=time.strftime("%Y-%m-%d"))
+
+    # --- Other scanners ------------------------------------------------------------------
+    def check_chkrootkit(self):
+        r = self.run("chkrootkit", ["chkrootkit", "-l"], 60)
+        if not r or ":" not in r.stdout:
+            return
+        # These tests raise false alarms on ordinary desktops
+        noisy = {"sniffer", "chkutmp", "wted", "z2", "scalper", "slapper", "OSX_RSPLUG",
+                 "bindshell"}       # check_listening does this better
+        if not self.live:
+            noisy.add("lkm")
+        tests = [t for t in r.stdout.split("tests:", 1)[-1].split() if t not in noisy]
+        cmd = ["chkrootkit", "-q", "-n"] + ([] if self.live else ["-r", self.root]) + tests
+        r = self.run("chkrootkit", cmd, 1800)
+        title = None
+        for line in (r.stdout.splitlines() if r else []):
+            line = line.strip()
+            if not line:
+                title = None
+            elif "INFECTED" in line or line.startswith("WARNING"):
+                title = re.sub(r"^WARNING:?\s*", "", line).rstrip(":")
+                if "INFECTED" in line or not line.endswith(":"):
+                    self.bad("chkrootkit:" + re.sub(r"\d+", "N", title), "chkrootkit: " + title)
+            elif title and line.startswith("/"):
+                p = self.norm(line.split()[0])
+                if p not in self.files:
+                    self.bad(f"chkrootkit:{p}", f"chkrootkit: {title}: {p}")
+
+    def check_rkhunter(self):
+        cmd = ["rkhunter", "--check", "--sk", "--rwo", "--nocolors", "--nomow"]
+        if not self.live:
+            return              # needs its own setup inside the other system
+        r = self.run("rkhunter", cmd, 3600)
+        for line in (r.stdout.splitlines() if r else []):
+            if line.startswith("Warning:"):
+                t = line[8:].strip()
+                self.bad("rkhunter:" + re.sub(r"\d+", "N", t), "rkhunter: " + t)
+
+    def everything(self, say, quick=False, last_full=0):
+        steps = [("Reading the package list", self.load_packages),
+                 ("Comparing installed files with Debian's originals", self.check_packages),
+                 ("Checking what starts by itself", self.check_startup),
+                 ("Looking for programs with extra rights", self.check_special_files),
+                 ("Checking accounts", self.check_accounts)]
+        if self.live:
+            steps += [("Checking the kernel", self.check_kernel),
+                      ("Checking running programs", self.check_processes),
+                      ("Checking open network ports", self.check_listening)]
+        steps += [("Running chkrootkit", self.check_chkrootkit),
+                  ("Running rkhunter", self.check_rkhunter)]
+        if quick:
+            slow = (self.check_packages, self.check_special_files, self.check_chkrootkit,
+                    self.check_rkhunter)
+            steps = [x for x in steps if x[1] not in slow]
+        if self.live:
+            steps.append(("Checking protections", lambda: self.check_protections(last_full)))
+        for name, step in steps:
+            if step == self.check_rkhunter and not self.live:
+                continue
+            say(name + "...")
+            try:
+                step()
+            except Exception as e:      # one broken check must not hide the others
+                self.problems.append(f"{name}: {type(e).__name__}: {e}")
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data, mode=0o600):
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def compare(scan, known):
+    """Findings that are new or changed since the user last approved them."""
+    out = {}
+    for key, (level, text, value) in scan.findings.items():
+        if known["accepted"].get(key) != value:
+            out[key] = {"level": level, "text": text, "value": value, "in": "accepted"}
+    for key, (value, level, text) in scan.state.items():
+        old = known["baseline"].get(key)
+        if old != value:
+            word = "New" if old is None else "Changed"
+            out[key] = {"level": level, "text": f"{word}: {text}", "value": value,
+                        "in": "baseline"}
+    return out
+
+
+def write_results(data, before):
+    """Save the results, and note whether anything is new since last time."""
+    old = before.get("results", {})
+    new = [k for k, v in data["results"].items()
+           if k not in old or old[k]["value"] != v["value"]]
+    data["serial"] = before.get("serial", 0) + bool(new)
+    save(f"{STATE}/results.json", data)
+    results = data["results"]
+    warn = sum(x["level"] == "warning" for x in results.values())
+    kinds = sorted({KINDS.get(k.split(":")[0], "other")
+                    for k, v in results.items() if v["level"] == "warning" or not warn})
+    # Everyone may read this summary, only administrators may read the details
+    tmp = f"{STATE}/status.new"
+    with open(tmp, "w") as f:
+        f.write(f"time={data['time']}\nfull={data['full']}\nwarnings={warn}\n"
+                f"notices={len(results) - warn}\nproblems={len(data['problems'])}\n"
+                f"serial={data['serial']}\nkinds={', '.join(kinds)}\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, f"{STATE}/status")
+
+
+def lock(wait):
+    f = open(f"{STATE}/lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except OSError:
+        return None
+    return f
+
+
+def installing():
+    """True while software is being installed: files are half-way changed then."""
+    try:
+        with open("/var/lib/dpkg/lock-frontend", "a") as f:
+            fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+
+
+def plain(text):
+    """File names can hold hidden terminal commands. Show them as text."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def show(results, problems, can_review=True):
+    print()
+    for level, title in (("warning", "NEEDS A LOOK"), ("notice", "Changes to be aware of")):
+        rows = sorted(r["text"] for r in results.values() if r["level"] == level)
+        if rows:
+            print(title)
+            for t in rows:
+                print("  - " + plain(t))
+            print()
+    for p in problems:
+        print("Could not check: " + plain(p))
+    if not results:
+        print("Nothing suspicious found." if not problems else "Nothing found by the other checks.")
+    else:
+        print("A finding isn't proof of a break-in. Things you installed or changed")
+        print("yourself show up too.")
+        if can_review:
+            print("If you recognise them, run: sudo backdoor-scan --review")
+        print("If you don't, see /usr/share/doc/@ID@/BACKDOORS.md")
+
+
+def review(known):
+    last = load(f"{STATE}/results.json", None)
+    if not last:
+        sys.exit("No scan yet. Run: sudo backdoor-scan")
+    results = last["results"]
+    if not results:
+        print("Nothing to review.")
+        return
+    print("Answer y only if you know why it is there. Enter leaves it reported.\n")
+    for key in sorted(results, key=lambda k: (results[k]["level"] != "warning", k)):
+        r = results[key]
+        try:
+            answer = input(f"{plain(r['text'])}\n  Expected? [y/N] ").strip().lower()
+        except EOFError:
+            print()
+            break
+        if answer in ("y", "yes"):
+            known[r["in"]][key] = r["value"]
+            del results[key]
+    save(f"{STATE}/known.json", known)
+    write_results(last, last)
+    print(f"\nSaved. {len(results)} still reported.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--review", action="store_true", help="approve findings you recognise")
+    ap.add_argument("--root", default="/", metavar="DIR", help="scan the system mounted at DIR")
+    ap.add_argument("--quick", action="store_true",
+                    help="skip the slow file checks (runs every 10 minutes)")
+    ap.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    if os.geteuid() != 0:
+        sys.exit("Run this with sudo.")
+    other = os.path.realpath(a.root) != "/"
+    if other and not os.path.isfile(os.path.join(a.root, "var/lib/dpkg/status")):
+        sys.exit(f"{a.root} doesn't look like a mounted Debian-based system.")
+    if not other:
+        os.makedirs(STATE, mode=0o755, exist_ok=True)
+    empty = {"baseline": {}, "accepted": {}}
+    known_file = os.path.join(a.root, STATE.lstrip("/"), "known.json")
+    known = load(known_file, None)
+    if a.review:
+        if other:
+            sys.exit("Review works on the running system only.")
+        held = lock(wait=False)
+        if not held:
+            sys.exit("A scan is running. Try again in a few minutes.")
+        review(load(known_file, None) or empty)
+        return
+
+    before = {} if other else load(f"{STATE}/results.json", {})
+    last_full = before.get("full", 0)
+    if a.quick and (other or known is None):
+        sys.exit("Run a full scan first: sudo backdoor-scan")
+    if a.auto and not a.quick and 0 <= time.time() - last_full < 20 * 3600:
+        print("Already scanned today")
+        return
+    if not other:
+        held = lock(wait=not a.quick)
+        if not held or (a.quick and installing()):
+            print("Busy, trying again later")
+            return
+        # Read again: these may have changed while waiting
+        before = load(f"{STATE}/results.json", {})
+        known = load(known_file, None)
+
+    scan = Scan(a.root)
+    scan.everything((lambda s: None) if a.auto else (lambda s: print(s, flush=True)),
+                    a.quick, int(time.time()) if not a.quick else last_full)
+
+    first = known is None
+    known = known or empty
+    if first and not other:
+        known["baseline"] = {k: v[0] for k, v in scan.state.items()}
+        save(known_file, known)
+    results = compare(scan, known)
+    if other:
+        if first:
+            print("\nThat system has no record of its normal state, so everything that")
+            print("isn't from Debian is listed, including harmless items.")
+        show(results, scan.problems, can_review=False)
+        return
+    now = int(time.time())
+    if a.quick:
+        for key, row in before.get("results", {}).items():
+            if key.split(":")[0] in SLOW:
+                results.setdefault(key, row)
+    write_results({"time": now, "full": last_full if a.quick else now,
+                   "results": results, "problems": scan.problems}, before)
+    if a.auto:
+        print(f"{len(results)} finding(s), {len(scan.problems)} check(s) could not run")
+    else:
+        if first:
+            print("\nFirst scan: recorded the normal state of this computer.")
+        show(results, scan.problems)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")

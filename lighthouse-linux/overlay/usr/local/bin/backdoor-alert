@@ -1,0 +1,45 @@
+#!/bin/sh
+# Started at login. Shows a desktop alert for every new security finding, and
+# repeats it at each login and every four hours until it has been reviewed.
+STATUS=/var/lib/backdoor-scan/status
+WAIT=${1:-20}
+seen=
+shown=0
+
+get() { sed -n "s/^$1=//p" "$STATUS"; }
+
+alert() {   # urgency, title, text. -t 0: stay until closed
+    gdbus call --session --timeout 5 -d org.freedesktop.DBus \
+        -o /org/freedesktop/DBus -m org.freedesktop.DBus.NameHasOwner \
+        org.freedesktop.Notifications 2>/dev/null | grep -q true || return 1
+    notify-send -a "Security" -t 0 -u "$1" -i dialog-warning "$2" "$3"
+}
+
+while :; do
+    pause=$WAIT
+    if [ -r "$STATUS" ]; then
+        serial=$(get serial)
+        warnings=$(get warnings)
+        notices=$(get notices)
+        now=$(date +%s)
+        if [ "$(( ${warnings:-0} + ${notices:-0} ))" -eq 0 ]; then
+            seen=$serial
+        elif [ "$serial" != "$seen" ] || [ $((now - shown)) -gt 14400 ]; then
+            if [ "${warnings:-0}" -gt 0 ]; then
+                level=critical
+                title="Security alert: $warnings to look at"
+            else
+                level=normal
+                title="Security: $notices change(s) noticed"
+            fi
+            # If the desktop isn't ready yet, try again soon
+            if alert "$level" "$title" "Found: $(get kinds). Open Security Alerts in the menu."; then
+                seen=$serial
+                shown=$now
+            else
+                pause=3
+            fi
+        fi
+    fi
+    sleep "$pause"
+done

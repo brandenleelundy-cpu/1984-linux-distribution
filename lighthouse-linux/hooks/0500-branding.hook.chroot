@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs inside the new system after all packages are installed.
+set -e
+
+# 1. Identity. The diversion keeps Debian updates from undoing the rename.
+[ -e /usr/lib/os-release.debian ] || cp -p /usr/lib/os-release /usr/lib/os-release.debian
+dpkg-divert --quiet --local --no-rename \
+    --divert /usr/lib/os-release.debian --add /usr/lib/os-release
+cat > /usr/lib/os-release <<'EOF'
+PRETTY_NAME="@NAME@ @VERSION@"
+NAME="@NAME@"
+VERSION_ID="@VERSION@"
+VERSION="@VERSION@"
+VERSION_CODENAME=@SUITE@
+ID=@ID@
+ID_LIKE=debian
+HOME_URL="@HOMEPAGE@"
+EOF
+[ -n "@HOMEPAGE@" ] || sed -i '/^HOME_URL=/d' /usr/lib/os-release
+chmod 644 /usr/lib/os-release
+printf '%s\n\n' '@NAME@ @VERSION@ \n \l' > /etc/issue
+printf '%s\n' '@NAME@ @VERSION@' > /etc/issue.net
+
+# 2. Wallpaper
+WALLPAPER=/usr/share/backgrounds/@ID@/wallpaper.png
+if [ -d /usr/share/images/desktop-base ]; then
+    update-alternatives --install \
+        /usr/share/images/desktop-base/desktop-background \
+        desktop-background "$WALLPAPER" 200
+    update-alternatives --set desktop-background "$WALLPAPER"
+fi
+
+# 3. Name shown in the graphical installer. The boot loader entry is left alone
+#    on purpose: see /etc/default/grub.d/10-distributor.cfg
+DESC=/etc/calamares/branding/debian/branding.desc
+if [ -f "$DESC" ]; then
+    sed -i -E \
+        -e 's|^([[:space:]]*(productName\|shortProductName):).*|\1 "@NAME@"|' \
+        -e 's|^([[:space:]]*(version\|shortVersion):).*|\1 "@VERSION@"|' \
+        -e 's|^([[:space:]]*(versionedName\|shortVersionedName):).*|\1 "@NAME@ @VERSION@"|' \
+        "$DESC"
+else
+    echo "WARNING: $DESC not found, installer keeps Debian's name" >&2
+fi

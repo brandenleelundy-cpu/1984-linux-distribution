@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly security check-up
+Documentation=file:/usr/share/doc/@ID@/AUDITING.md
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/security-audit --auto
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=2h

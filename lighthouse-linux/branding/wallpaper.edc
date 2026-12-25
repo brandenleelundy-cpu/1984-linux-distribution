@@ -1,0 +1,16 @@
+// Turns wallpaper.png into an Enlightenment background that fills any screen.
+images { image: "wallpaper.png" LOSSY 92; }
+collections {
+   group { name: "e/desktop/background";
+      data { item: "style" "4"; }
+      parts {
+         part { name: "bg"; type: IMAGE; mouse_events: 0;
+            description { state: "default" 0.0;
+               aspect: 1.77778 1.77778;
+               aspect_preference: NONE;
+               image.normal: "wallpaper.png";
+            }
+         }
+      }
+   }
+}

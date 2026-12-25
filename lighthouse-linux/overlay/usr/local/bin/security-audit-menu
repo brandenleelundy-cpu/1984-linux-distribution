@@ -1,0 +1,25 @@
+#!/bin/sh
+# Opened from the menu.
+STATUS=/var/lib/security-audit/status
+if [ -r "$STATUS" ]; then
+    echo "Last check-up: $(date -d "@$(sed -n 's/^time=//p' "$STATUS")" '+%A %d %B, %H:%M')"
+    echo "Score: $(sed -n 's/^score=//p' "$STATUS") out of 100   Problems: $(sed -n 's/^warnings=//p' "$STATUS")"
+else
+    echo "No check-up has run yet."
+fi
+echo
+echo "  1  Show the last check-up"
+echo "  2  Run a new check-up"
+echo "  3  Show who changed the system this week"
+echo
+printf 'Type a number, or press Enter to close: '
+read -r answer
+case $answer in
+    1) sudo security-audit --last ;;
+    2) sudo security-audit ;;
+    3) sudo security-audit --events week ;;
+    *) exit 0 ;;
+esac
+echo
+printf 'Press Enter to close. '
+read -r _

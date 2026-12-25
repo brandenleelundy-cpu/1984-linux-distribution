@@ -1,0 +1,192 @@
+#!/usr/bin/python3 -I
+"""Checks how well this computer is set up, and shows what changed on it.
+
+  sudo security-audit                  run a check-up and show the results
+  sudo security-audit --last           show the last check-up again
+  sudo security-audit --events week    who changed the system: today, week, month
+
+Everything stays on this computer. Nothing is changed or sent anywhere.
+"""
+import argparse
+import csv
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+STATE = "/var/lib/security-audit"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
+WHAT = {"accounts": "Accounts and passwords", "admin-rights": "Administrator rights",
+        "login-rules": "Login rules", "startup": "Automatic starts",
+        "protections": "Protections and security tools", "kernel": "Kernel modules",
+        "clock": "The clock"}
+SINCE = {"today": "today", "week": "week-ago", "month": "this-month"}
+
+
+def plain(text):
+    """Log entries can hold hidden terminal commands. Show them as text."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def load():
+    try:
+        with open(f"{STATE}/last.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def write(name, text, mode):
+    tmp = f"{STATE}/{name}.new"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, f"{STATE}/{name}")
+
+
+def checkup(before):
+    report = f"{STATE}/lynis.dat"
+    if os.path.exists(report):
+        os.remove(report)
+    r = subprocess.run(["lynis", "audit", "system", "--quick", "--quiet", "--no-colors",
+                        "--cronjob", "--report-file", report,
+                        "--logfile", f"{STATE}/lynis.log"],
+                       env=ENV, cwd="/usr/share/lynis", stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, errors="replace", timeout=3600)
+    found = {"warning[]": {}, "suggestion[]": {}}
+    score = None
+    try:
+        with open(report, errors="replace") as f:
+            for line in f:
+                key, _, value = line.rstrip("\n").partition("=")
+                if key == "hardening_index" and value.isdigit():
+                    score = int(value)
+                elif key in found:
+                    test, text = (value.split("|") + [""])[:2]
+                    if test != "LYNIS":
+                        found[key].setdefault(test, []).append(text)
+        os.chmod(report, 0o600)
+        os.chmod(f"{STATE}/lynis.log", 0o600)
+    except OSError:
+        pass
+    if score is None:
+        sys.exit("The check-up didn't finish: " + (r.stderr or r.stdout).strip()[-300:])
+    now = {"time": int(time.time()), "score": score, "before": before.get("score"),
+           "warnings": {k: "; ".join(v) for k, v in found["warning[]"].items()},
+           "suggestions": {k: "; ".join(dict.fromkeys(v)) for k, v in found["suggestion[]"].items()}}
+    write("last.json", json.dumps(now, indent=1) + "\n", 0o600)
+    # Everyone may read the score, only administrators may read the details
+    write("status", f"time={now['time']}\nscore={score}\nwarnings={len(now['warnings'])}\n", 0o644)
+    return now
+
+
+def show_checkup(d):
+    print(f"\nCheck-up from {time.strftime('%A %d %B, %H:%M', time.localtime(d['time']))}")
+    change = "" if d["before"] in (None, d["score"]) else f" (it was {d['before']})"
+    print(f"Score: {d['score']} out of 100{change}\n")
+    if d["warnings"]:
+        print("PROBLEMS TO FIX")
+        for test, text in d["warnings"].items():
+            print(f"  - {plain(text)} [{test}]")
+        print()
+    else:
+        print("No problems found.\n")
+    if d["suggestions"]:
+        print("Ideas for making it stronger. These are optional:")
+        for test, text in d["suggestions"].items():
+            print(f"  - {plain(text)} [{test}]")
+        print("\nTo learn about one: sudo lynis show details TEST-ID")
+
+
+def when(row):
+    text = f"{row.get('DATE')} {row.get('TIME')}"
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.strptime(text, "%m/%d/%y %H:%M:%S"))
+    except ValueError:
+        return text
+
+
+def ausearch(*args):
+    r = subprocess.run(["ausearch", "--input-logs", *args], env=ENV, cwd="/",
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       errors="replace", timeout=600)
+    if r.returncode and "no matches" not in r.stderr:
+        sys.exit("Can't read the audit log: " + plain(r.stderr.strip()[-200:]))
+    return r.stdout
+
+
+def events(period):
+    since = ["-ts", SINCE[period]]
+    print(f"\nChanges to the system ({period}), from the audit log")
+    nothing = True
+    for key, title in WHAT.items():
+        seen = {}
+        out = ausearch(*since, "-k", key, "--format", "csv")
+        for row in csv.DictReader(io.StringIO(out)):
+            if row.get("EVENT") != "SYSCALL" and row.get("EVENT_KIND") != "audit-rule":
+                continue
+            who = row.get("SUBJ_PRIME") or "unknown"
+            who = "the system" if who in ("unset", "system") else who
+            # Tools write a temporary copy first: count it as the real file
+            what = re.sub(r"(\+|-|~|\.lock|\.dpkg-\w+|\.\d+)$", "", row.get("OBJ_PRIME") or "-")
+            line = (who, what, row.get("HOW") or "-",
+                    row.get("RESULT") or "")
+            seen.setdefault(line, []).append(when(row))
+        if not seen:
+            continue
+        nothing = False
+        print(f"\n{title}")
+        for (who, what, how, result), times in sorted(seen.items(), key=lambda x: x[1][-1])[-25:]:
+            n = len(set(times))
+            many = f", at {n} different times" if n > 1 else ""
+            failed = " (refused)" if result == "failed" else ""
+            print(plain(f"  {times[-1]}  {who} changed {what} using {how}{many}{failed}"))
+    if nothing:
+        print("\nNothing recorded.")
+    count = {}
+    for name, args in (("commands run with sudo", ["-m", "USER_CMD"]),
+                       ("failed password checks", ["-m", "USER_AUTH", "-sv", "no"])):
+        out = ausearch(*since, *args, "--format", "csv")
+        count[name] = max(0, len(out.splitlines()) - 1)
+    print("\nAlso: " + ", ".join(f"{n} {name}" for name, n in count.items()))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--last", action="store_true", help="show the last check-up again")
+    ap.add_argument("--events", choices=SINCE, help="show recorded changes")
+    ap.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    if os.geteuid() != 0:
+        sys.exit("Run this with sudo.")
+    if a.events:
+        events(a.events)
+        return
+    os.makedirs(STATE, mode=0o755, exist_ok=True)
+    before = load()
+    if a.last:
+        if not before:
+            sys.exit("No check-up yet. Run: sudo security-audit")
+        show_checkup(before)
+        return
+    if a.auto and 0 <= time.time() - before.get("time", 0) < 6.5 * 86400:
+        print("Already checked this week")
+        return
+    if not a.auto:
+        print("Checking this computer. This takes a minute or two...", flush=True)
+    result = checkup(before)
+    if a.auto:
+        print(f"Score {result['score']}, {len(result['warnings'])} problem(s)")
+    else:
+        show_checkup(result)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")

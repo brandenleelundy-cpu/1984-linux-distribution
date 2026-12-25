@@ -1,0 +1,14 @@
+#!/bin/sh
+# Turns on the daily scan, and turns off the scanners' own schedules so each
+# scan runs once and reports in one place.
+set -e
+systemctl enable backdoor-scan.timer backdoor-watch.timer
+systemctl disable chkrootkit.timer 2>/dev/null || true
+if [ -f /etc/chkrootkit/chkrootkit.conf ]; then
+    sed -i 's/^RUN_DAILY=.*/RUN_DAILY="false"/' /etc/chkrootkit/chkrootkit.conf
+fi
+if [ -f /etc/default/rkhunter ]; then
+    sed -i -e 's/^CRON_DAILY_RUN=.*/CRON_DAILY_RUN="false"/' \
+        -e 's/^CRON_DB_UPDATE=.*/CRON_DB_UPDATE="false"/' /etc/default/rkhunter
+fi
+python3 -I -c 'compile(open("/usr/local/sbin/backdoor-scan").read(), "backdoor-scan", "exec")'

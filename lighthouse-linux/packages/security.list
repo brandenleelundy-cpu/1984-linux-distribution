@@ -1,0 +1,29 @@
+# Security
+apparmor
+libpam-pwquality
+cracklib-runtime
+mokutil
+
+# Fixes for security holes in processors and other hardware
+intel-microcode
+amd64-microcode
+fwupd
+
+# Password manager. This version has no network features or browser add-on.
+keepassxc-minimal
+
+# Backdoor and rootkit scanning
+debsums
+chkrootkit
+rkhunter
+libnotify-bin
+libglib2.0-bin
+iptables
+python3
+# The scanners recommend a mail server. This tiny tool counts as one, but doesn't
+# run in the background or listen for connections.
+msmtp-mta
+
+# Auditing: auditd records system changes, lynis checks the setup
+auditd
+lynis

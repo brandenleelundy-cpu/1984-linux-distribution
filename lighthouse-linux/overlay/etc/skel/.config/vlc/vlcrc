@@ -1,0 +1,6 @@
+[qt]
+# Don't ask about, or do, online lookups of what you play
+qt-privacy-ask=0
+
+[core]
+metadata-network-access=0

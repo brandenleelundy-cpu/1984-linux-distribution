@@ -1,0 +1,5 @@
+# Leaves out tests that raise false alarms or that backdoor-scan does better.
+# "properties": debsums compares every file with Debian's original instead.
+DISABLE_TESTS=suspscan hidden_ports hidden_procs deleted_files packet_cap_apps apps properties passwd_changes group_changes system_configs_syslog
+ALLOWHIDDENFILE=/etc/.resolv.conf.systemd-resolved.bak
+ALLOWHIDDENFILE=/etc/.updated

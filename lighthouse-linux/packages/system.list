@@ -1,0 +1,8 @@
+# Needed for the live session and the graphical installer. Keep these.
+calamares-settings-debian
+user-setup
+sudo
+
+# Used by privacy-check
+iproute2
+util-linux

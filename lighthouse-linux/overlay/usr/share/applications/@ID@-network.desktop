@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Network icon
+Comment=Shows Wi-Fi and wired connections in the tray
+Icon=network-wireless
+# Enlightenment only shows indicator-style tray icons
+Exec=nm-applet --indicator
+NoDisplay=true

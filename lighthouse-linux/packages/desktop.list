@@ -1,0 +1,37 @@
+# Enlightenment desktop, running on X (Xorg)
+xorg
+enlightenment
+terminology
+lightdm
+lightdm-gtk-greeter
+desktop-base
+
+# Tools the setup scripts in hooks/ use
+libeet-bin
+libedje-bin
+
+# Look
+arc-theme
+fonts-noto-core
+fonts-noto-color-emoji
+
+# Sound
+pipewire-audio
+pavucontrol
+
+# Network and Bluetooth. Enlightenment has its own Bluetooth button.
+network-manager
+network-manager-applet
+nm-connection-editor
+gnome-keyring
+libpam-gnome-keyring
+bluez
+
+# Drives, power, folders, file pickers
+udisks2
+upower
+acpid
+gvfs-backends
+xdg-user-dirs
+xdg-utils
+xdg-desktop-portal-gtk

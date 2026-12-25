@@ -1,0 +1,79 @@
+#!/bin/sh
+# Sets up Enlightenment. Runs inside the new system after packages are installed.
+#
+# This makes a new Enlightenment profile, based on the stock "standard" one, and
+# makes it the default. New users then skip the first-login wizard. The stock
+# files are left alone, so Debian updates to Enlightenment don't clash with it.
+set -e
+
+DATA=/usr/share/enlightenment/data
+OURS=$DATA/config/@ID@
+WORK=$(mktemp -d)
+trap 'rm -r "$WORK"' EXIT
+
+# 1. Wallpaper
+cp /usr/share/backgrounds/@ID@/wallpaper.png /usr/share/backgrounds/@ID@/wallpaper.edc "$WORK/"
+edje_cc -id "$WORK" "$WORK/wallpaper.edc" "$DATA/backgrounds/@ID@.edj"
+
+# 2. Profile
+mkdir -p "$OURS"
+cp "$DATA"/config/standard/* "$OURS/"
+sed -i -e 's|^Name=.*|Name=@NAME@|' -e '/^\(Name\|Comment\)\[/d' \
+    -e 's|^Comment=.*|Comment=Default @NAME@ desktop|' "$OURS/profile.desktop"
+eet -d "$DATA/config/standard/e.cfg" config > "$WORK/e.txt"
+perl -0777 -i -pe '
+    # Use the keyboard layout chosen at install time instead of forcing US
+    s/^    group "xkb\.used_layouts" list \{\n.*?^    \}\n//ms;
+    # We use NetworkManager, so drop the ConnMan module and button
+    s/^( *)group "E_Config_(?:Module|Gadcon_Client)" struct \{\n\s*value "name" string: "connman";\n.*?^\1\}\n//msg;
+    # Hide the keyboard-switch button, which just reads "NONE" with one layout
+    s/^( *)group "E_Config_Gadcon_Client" struct \{\n\s*value "name" string: "xkbswitch";\n.*?^\1\}\n//msg;
+    # Updates come from Debian, so do not ask enlightenment.org about them
+    s/("update\.check" uchar:) 1/$1 0/;
+    # Enlightenment comes with a full icon set. The stock setting is only a basic one.
+    s/("icon_theme" string:) "[^"]*"/$1 "Enlightenment-X"/;
+    # Matching dark theme and proper icons for GTK apps
+    s/("xsettings\.match_e17_(?:theme|icon_theme)" uchar:) 1/$1 0/g;
+    s/^(    value "xsettings\.enabled".*\n)/$1    value "xsettings.net_theme_name" string: "Arc-Dark";\n    value "xsettings.net_icon_theme_name" string: "Adwaita";\n/m;
+    s/^(    value "desktop_default_name".*\n)/    value "desktop_default_background" string: "\/usr\/share\/enlightenment\/data\/backgrounds\/@ID@.edj";\n$1/m;
+' "$WORK/e.txt"
+grep -q desktop_default_background "$WORK/e.txt" ||
+    { echo "Enlightenment's stock profile has changed, please update this hook" >&2; exit 1; }
+
+# The live system keeps a profile without screen locking, so nobody gets locked
+# out halfway through an install. overlay/etc/X11/Xsession.d picks it.
+mkdir -p "$OURS-live"
+cp "$OURS"/* "$OURS-live/"
+sed -i 's|^Name=.*|Name=@NAME@ (live)|' "$OURS-live/profile.desktop"
+eet -e "$OURS-live/e.cfg" config "$WORK/e.txt" 1
+printf '%s' '@ID@-live' > "$WORK/profile"
+eet -i "$OURS-live/profile.cfg" config "$WORK/profile" 0
+
+# Installed systems lock when they sleep, and shortly after the screen blanks
+perl -0777 -i -pe '
+    s/("desklock_on_suspend" int:) 0/$1 1/;
+    s/("desklock_autolock_screensaver" int:) 0/$1 1/;
+    s/("desklock_post_screensaver_time" double:) \S+;/$1 10.0;/;
+' "$WORK/e.txt"
+grep -q '"desklock_autolock_screensaver" int: 1' "$WORK/e.txt" ||
+    { echo "Could not turn on screen locking, please update this hook" >&2; exit 1; }
+eet -e "$OURS/e.cfg" config "$WORK/e.txt" 1
+
+# 3. Make it the default for new users
+# The profile folder must exist here, or Enlightenment falls back to its wizard
+mkdir -p /etc/skel/.e/e/config/@ID@
+printf '%s' '@ID@' > "$WORK/profile"
+eet -i /etc/skel/.e/e/config/profile.cfg config "$WORK/profile" 0
+
+# eet and edje_cc can leave files that only root can read
+chmod -R a+rX "$OURS" "$OURS-live" "$DATA/backgrounds/@ID@.edj" /etc/skel/.e
+
+# 4. Put the installer first in the launcher bar. It disappears once installed.
+BAR=/etc/skel/.e/e/applications/bar/default/.order
+# shellcheck disable=SC2013
+for f in $(grep -lE '^Exec=.*(calamares|install-debian)' /usr/share/applications/*.desktop 2>/dev/null); do
+    sed -i -E '/^(Name|GenericName|Comment)/s/Debian/@NAME@/g' "$f"
+    grep -q '^NoDisplay=true' "$f" && continue
+    name=$(basename "$f")
+    grep -qxF "$name" "$BAR" || sed -i "1i $name" "$BAR"
+done

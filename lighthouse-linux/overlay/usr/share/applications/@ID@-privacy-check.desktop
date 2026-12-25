@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Privacy and Security Check
+Comment=See whether your protections are on
+Icon=security-high
+Exec=terminology --hold --exec privacy-check
+Categories=System;

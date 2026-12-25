@@ -1,0 +1,47 @@
+# Checks that don't suit a personal computer, each with its reason.
+machine-role=workstation
+skip-upgrade-test=yes
+
+# Regular forced password changes lead to weaker passwords
+skip-test=AUTH-9282
+skip-test=AUTH-9286
+# Debian's password hashing (yescrypt) has no rounds setting here
+skip-test=AUTH-9230
+# Home folders are already private
+skip-test=AUTH-9328
+# One partition is normal on a personal computer
+skip-test=FILE-6310
+# People need USB sticks
+skip-test=USB-1000
+# Office network naming
+skip-test=NAME-4028
+skip-test=NAME-4404
+# Extra apt tools. Security updates are automatic, and there is no remote login
+skip-test=DEB-0280
+skip-test=DEB-0810
+skip-test=DEB-0811
+skip-test=DEB-0831
+skip-test=DEB-0880
+skip-test=PKGS-7394
+# Legal notices on the login screen
+skip-test=BANN-7126
+skip-test=BANN-7130
+# These record what people do. @NAME@ doesn't do that
+skip-test=ACCT-9622
+skip-test=ACCT-9626
+# Debian logs through systemd
+skip-test=LOGG-2130
+skip-test=LOGG-2138
+skip-test=LOGG-2154
+skip-test=LOGG-2190
+# For fleets of servers
+skip-test=TOOL-5002
+skip-test=BOOT-5264
+# backdoor-scan compares files every day
+skip-test=FINT-4350
+# Already blocked in /etc/modprobe.d, which this check doesn't notice
+skip-test=NETW-3200
+# The firewall tool always has some unused rules
+skip-test=FIRE-4513
+# Service accounts are meant to be locked
+skip-test=AUTH-9284

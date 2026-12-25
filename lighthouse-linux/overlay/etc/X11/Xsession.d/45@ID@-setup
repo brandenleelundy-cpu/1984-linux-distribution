@@ -1,0 +1,14 @@
+# Sourced at login, before the desktop starts.
+# Enlightenment only accepts our icon theme if its icon index already exists, so
+# build it the first time. This adds a moment to the first login only.
+if ! ls "${XDG_CACHE_HOME:-$HOME/.cache}"/efreet/icon_themes_*.eet >/dev/null 2>&1; then
+    for tool in /usr/lib/*/efreet/*/efreet_icon_cache_create; do
+        [ -x "$tool" ] && timeout 30 "$tool" -e .png .svg .jpg >/dev/null 2>&1 || true
+    done
+fi
+
+# In the live system, use the profile that never locks the screen
+if grep -qw 'boot=live' /proc/cmdline && [ ! -d "$HOME/.e/e/config/@ID@-live" ]; then
+    mkdir -p "$HOME/.e/e/config/@ID@-live"
+    cp /usr/share/enlightenment/data/config/@ID@-live/profile.cfg "$HOME/.e/e/config/profile.cfg"
+fi

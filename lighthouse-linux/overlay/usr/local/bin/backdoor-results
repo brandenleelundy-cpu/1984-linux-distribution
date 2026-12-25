@@ -1,0 +1,21 @@
+#!/bin/sh
+# Opened from the menu: shows the last results and offers to review or rescan.
+STATUS=/var/lib/backdoor-scan/status
+when=$(sed -n 's/^time=//p' "$STATUS" 2>/dev/null)
+if [ -n "$when" ]; then
+    echo "Last scan: $(date -d "@$when" '+%A %d %B, %H:%M')"
+    echo "Needs a look: $(sed -n 's/^warnings=//p' "$STATUS")   Changes: $(sed -n 's/^notices=//p' "$STATUS")"
+else
+    echo "No scan has run yet."
+fi
+echo
+printf 'Press r to review the results, s to scan now (takes a few minutes), or Enter to close: '
+read -r answer
+case $answer in
+    r|R) sudo backdoor-scan --review ;;
+    s|S) sudo backdoor-scan ;;
+    *) exit 0 ;;
+esac
+echo
+printf 'Press Enter to close. '
+read -r _

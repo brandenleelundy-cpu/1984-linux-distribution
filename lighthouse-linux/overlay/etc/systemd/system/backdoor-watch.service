@@ -1,0 +1,13 @@
+[Unit]
+Description=Quick check for security threats
+Documentation=file:/usr/share/doc/@ID@/BACKDOORS.md
+ConditionKernelCommandLine=!boot=live
+# Needs the first full scan's record of what is normal
+ConditionPathExists=/var/lib/backdoor-scan/known.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backdoor-scan --auto --quick
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=10min

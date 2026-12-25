@@ -1,0 +1,15 @@
+# Apps everyone gets. One package per line. Search names at packages.debian.org
+# Enlightenment brings its own file manager, terminal and screenshot tool.
+firefox-esr
+webext-ublock-origin-firefox
+mousepad
+ristretto
+atril
+xarchiver
+vlc
+synaptic
+ufw
+gufw
+cups
+system-config-printer
+unattended-upgrades

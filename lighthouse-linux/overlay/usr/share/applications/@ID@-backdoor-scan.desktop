@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Security Alerts
+Comment=See what the security scans found
+Icon=security-high
+Exec=terminology --exec backdoor-results
+Categories=System;

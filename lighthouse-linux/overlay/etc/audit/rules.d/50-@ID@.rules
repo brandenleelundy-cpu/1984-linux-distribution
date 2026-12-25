@@ -1,0 +1,49 @@
+# What the audit log records: changes to the system, and who made them.
+# On purpose, it does NOT record which programs people run or which of their own
+# files they open. Please keep it that way: @NAME@ doesn't watch its users.
+
+# Skip rules for files that don't exist, instead of failing to start
+-i
+
+# Debian's package installer keeps its own log in /var/log/dpkg.log
+-a never,exit -F exe=/usr/bin/dpkg
+
+# Accounts and who may act as administrator
+-a always,exit -F path=/etc/passwd -F perm=wa -F key=accounts
+-a always,exit -F path=/etc/shadow -F perm=wa -F key=accounts
+-a always,exit -F path=/etc/group -F perm=wa -F key=accounts
+-a always,exit -F path=/etc/gshadow -F perm=wa -F key=accounts
+-a always,exit -F path=/etc/sudoers -F perm=wa -F key=admin-rights
+-a always,exit -F dir=/etc/sudoers.d -F perm=wa -F key=admin-rights
+
+# How people log in
+-a always,exit -F dir=/etc/pam.d -F perm=wa -F key=login-rules
+-a always,exit -F dir=/etc/security -F perm=wa -F key=login-rules
+-a always,exit -F dir=/etc/lightdm -F perm=wa -F key=login-rules
+-a always,exit -F dir=/etc/ssh -F perm=wa -F key=login-rules
+
+# What starts by itself
+-a always,exit -F dir=/etc/systemd/system -F perm=wa -F key=startup
+-a always,exit -F dir=/usr/lib/systemd/system -F perm=wa -F key=startup
+-a always,exit -F dir=/etc/cron.d -F perm=wa -F key=startup
+-a always,exit -F path=/etc/crontab -F perm=wa -F key=startup
+-a always,exit -F dir=/var/spool/cron -F perm=wa -F key=startup
+-a always,exit -F dir=/etc/profile.d -F perm=wa -F key=startup
+-a always,exit -F dir=/etc/xdg/autostart -F perm=wa -F key=startup
+-a always,exit -F dir=/etc/X11/Xsession.d -F perm=wa -F key=startup
+-a always,exit -F dir=/etc/udev/rules.d -F perm=wa -F key=startup
+
+# Protections, and the tools that check them
+-a always,exit -F dir=/etc/ufw -F perm=wa -F key=protections
+-a always,exit -F dir=/etc/apparmor.d -F perm=wa -F key=protections
+-a always,exit -F dir=/etc/audit -F perm=wa -F key=protections
+-a always,exit -F dir=/etc/sysctl.d -F perm=wa -F key=protections
+-a always,exit -F dir=/etc/firefox -F perm=wa -F key=protections
+-a always,exit -F dir=/etc/apt -F perm=wa -F key=protections
+-a always,exit -F path=/etc/ld.so.preload -F perm=wa -F key=protections
+-a always,exit -F dir=/usr/local/sbin -F perm=wa -F key=protections
+-a always,exit -F dir=/usr/local/bin -F perm=wa -F key=protections
+
+# Kernel modules loaded or removed, and the clock changed, by a logged-in person
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -F auid!=unset -F key=kernel
+-a always,exit -F arch=b64 -S clock_settime,settimeofday -F auid!=unset -F key=clock

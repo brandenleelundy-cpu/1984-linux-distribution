@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Security Audit
+Comment=Check how well this computer is set up and what changed on it
+Icon=security-high
+Exec=terminology --exec security-audit-menu
+Categories=System;

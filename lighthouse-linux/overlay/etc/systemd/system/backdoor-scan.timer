@@ -1,0 +1,12 @@
+[Unit]
+Description=Scan for rootkits and backdoors every day
+
+[Timer]
+# A few minutes after the first start, then daily. Catches up if the computer was off.
+OnBootSec=10min
+OnCalendar=daily
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Turns on the audit log and the weekly check-up.
+set -e
+chmod 750 /etc/audit/rules.d
+chmod 640 /etc/audit/rules.d/50-@ID@.rules
+
+# Only administrators can read the log. Keep at most 40 MB, oldest deleted first.
+CONF=/etc/audit/auditd.conf
+set_conf() {
+    grep -q "^$1 *=" "$CONF"
+    sed -i "s/^$1 *=.*/$1 = $2/" "$CONF"
+}
+set_conf log_group root
+set_conf max_log_file 8
+set_conf num_logs 5
+set_conf max_log_file_action ROTATE
+
+systemctl enable auditd.service
+if [ -f /usr/lib/systemd/system/audit-rules.service ]; then
+    systemctl enable audit-rules.service
+fi
+# Replaces lynis's own schedule, so results go to one place
+systemctl disable lynis.timer 2>/dev/null || true
+systemctl enable security-audit.timer
+python3 -I -c 'compile(open("/usr/local/sbin/security-audit").read(), "security-audit", "exec")'

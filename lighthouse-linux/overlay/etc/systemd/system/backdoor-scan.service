@@ -1,0 +1,14 @@
+[Unit]
+Description=Scan for rootkits and backdoors
+Documentation=file:/usr/share/doc/@ID@/BACKDOORS.md
+# Not in the live system
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backdoor-scan --auto
+# Stay out of the way
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+TimeoutStartSec=3h

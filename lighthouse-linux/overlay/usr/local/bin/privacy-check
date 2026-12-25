@@ -1,0 +1,119 @@
+#!/bin/sh
+# Shows whether the privacy settings are active, and what is connected right now.
+ok()  { printf '  [ok]    %s\n' "$1"; }
+bad() { printf '  [CHECK] %s\n' "$1"; }
+info() { printf '  [info]  %s\n' "$1"; }
+
+echo "@NAME@ privacy and security check"
+echo
+echo "Privacy"
+if grep -q '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null && systemctl is-active --quiet ufw 2>/dev/null; then
+    ok "Firewall is on"
+else
+    bad "Firewall is off. Turn it on with: sudo ufw enable"
+fi
+
+if grep -q '"DisableTelemetry": true' /etc/firefox/policies/policies.json 2>/dev/null; then
+    ok "Firefox data reporting is switched off (see about:policies in Firefox)"
+else
+    bad "Firefox privacy policy is missing"
+fi
+
+if dpkg-query -W -f '${db:Status-Abbrev}' webext-ublock-origin-firefox 2>/dev/null | grep -q '^ii'; then
+    ok "uBlock Origin is installed"
+else
+    bad "uBlock Origin is not installed"
+fi
+
+if dpkg-query -W -f '${db:Status-Abbrev}' popularity-contest 2>/dev/null | grep -q '^ii'; then
+    bad "popularity-contest is installed and may report the packages you use"
+else
+    ok "No package usage reporting"
+fi
+
+wifi=no
+for dev in /sys/class/net/*; do
+    [ -d "$dev/wireless" ] || continue
+    wifi=yes
+    name=${dev##*/}
+    if [ "$(cat "$dev/operstate")" != up ]; then
+        info "Wi-Fi ($name) is not connected"
+    elif ip link show "$name" | grep -q permaddr; then
+        ok "Wi-Fi ($name) is using a made-up hardware address"
+    else
+        bad "Wi-Fi ($name) is using its real hardware address"
+    fi
+done
+[ "$wifi" = yes ] || info "No Wi-Fi found"
+
+echo
+echo "Security"
+if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then
+    ok "AppArmor is limiting what programs can do"
+else
+    bad "AppArmor is off"
+fi
+
+if apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | grep -q '"1"' &&
+    systemctl is-enabled --quiet apt-daily-upgrade.timer 2>/dev/null; then
+    ok "Updates install automatically"
+else
+    bad "Automatic updates are off"
+fi
+
+root=$(findmnt -no SOURCE / 2>/dev/null)
+if grep -qw 'boot=live' /proc/cmdline; then
+    info "Live system: choose \"Encrypt system\" when you install"
+elif lsblk -nso TYPE "$root" 2>/dev/null | grep -q crypt; then
+    ok "The disk is encrypted"
+else
+    bad "The disk is not encrypted. It can only be turned on when installing"
+fi
+
+case $(mokutil --sb-state 2>/dev/null) in
+    *enabled*) ok "Secure Boot is on" ;;
+    *disabled*) bad "Secure Boot is off. Turn it on in the computer's firmware settings" ;;
+    *) info "This computer doesn't report Secure Boot" ;;
+esac
+
+if systemctl is-active --quiet ssh 2>/dev/null; then
+    bad "Remote login (SSH) is running"
+else
+    ok "Remote login is off"
+fi
+
+scan=/var/lib/backdoor-scan/status
+if [ -r "$scan" ]; then
+    when=$(date -d "@$(sed -n 's/^time=//p' "$scan")" '+%d %B %H:%M')
+    count=$(sed -n 's/^warnings=//p' "$scan")
+    age=$(( $(date +%s) - $(sed -n 's/^time=//p' "$scan") ))
+    if [ "$count" != 0 ]; then
+        bad "Backdoor scan on $when: $count to look at. Run: sudo backdoor-scan --review"
+    elif [ "$age" -gt 259200 ]; then
+        bad "The last backdoor scan was on $when. It should run daily"
+    else
+        ok "Backdoor scan on $when found nothing to look at"
+    fi
+else
+    info "No backdoor scan yet. The first runs about 10 minutes after starting up"
+fi
+
+if systemctl is-active --quiet auditd 2>/dev/null; then
+    ok "System changes are being recorded on this computer"
+else
+    bad "The audit log is off. Turn it on with: sudo systemctl start auditd"
+fi
+audit=/var/lib/security-audit/status
+if [ -r "$audit" ]; then
+    info "Security check-up score: $(sed -n 's/^score=//p' "$audit") out of 100"
+fi
+
+echo
+echo "Your programs connected to the internet right now"
+found=$(ss -tupnH state established 2>/dev/null | grep 'users:' |
+    grep -vE '127\.0\.0\.|\[::1\]' |
+    sed -E 's/.* ([^ ]+) +users:\(\("([^"]+)".*/  \2 -> \1/' | sort -u)
+echo "${found:-  none}"
+echo
+echo "To include system programs, run: sudo privacy-check"
+echo "What contacts the internet and why: /usr/share/doc/@ID@/PRIVACY.md"

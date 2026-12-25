@@ -1,0 +1,4 @@
+Explanation: Reports which packages you use to Debian. Never install it.
+Package: popularity-contest
+Pin: release *
+Pin-Priority: -1
